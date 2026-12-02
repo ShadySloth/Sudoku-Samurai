@@ -212,47 +212,59 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           Expanded(
-            child: SudokuBoard(
-              grid: grid,
-              selectedCell: selectedCell,
-              onCellSelected: (index) {
-                setState(() {
-                  selectedCell = index;
-                });
-              },
+            child: Column(
+              children: [
+                Expanded(
+                  flex: 5,
+                  child: SudokuBoard(
+                    grid: grid,
+                    selectedCell: selectedCell,
+                    onCellSelected: (index) {
+                      setState(() {
+                        selectedCell = index;
+                      });
+                    },
+                  ),
+                ),
+                Expanded(
+                  flex: 1,
+                  child: Center(
+                    child: NumberPad(
+                      onNumberSelected: (number) {
+                        if (selectedCell == null) {
+                          return;
+                        }
+
+                        final row = selectedCell! ~/ 9;
+                        final column = selectedCell! % 9;
+
+                        if (grid.original[row][column] != null) {
+                          return;
+                        }
+
+                        startTimer();
+
+                        setState(() {
+                          grid.setCell(row, column, number);
+                          moves++;
+
+                          if (grid.incorrect[row][column]) {
+                            mistakes++;
+                          }
+                        });
+
+                        if (grid.isSolved()) {
+                          gameTimer?.cancel();
+                          gameTimer = null;
+
+                          showCompletionDialog();
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-          NumberPad(
-            onNumberSelected: (number) {
-              if (selectedCell == null) {
-                return;
-              }
-
-              final row = selectedCell! ~/ 9;
-              final column = selectedCell! % 9;
-
-              if (grid.original[row][column] != null) {
-                return;
-              }
-
-              startTimer();
-
-              setState(() {
-                grid.setCell(row, column, number);
-                moves++;
-
-                if (grid.incorrect[row][column]) {
-                  mistakes++;
-                }
-              });
-
-              if (grid.isSolved()) {
-                gameTimer?.cancel();
-                gameTimer = null;
-
-                showCompletionDialog();
-              }
-            },
           ),
         ],
       ),
