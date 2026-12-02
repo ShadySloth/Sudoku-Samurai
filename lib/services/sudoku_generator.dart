@@ -1,7 +1,35 @@
 import 'dart:math';
 
+import 'sudoku_solver.dart';
+
 class SudokuGenerator {
   final Random _random = Random();
+  final SudokuSolver _solver = SudokuSolver();
+
+  // Random symmetric removals almost always skip the Medium rating band.
+  static const _mediumPuzzleTemplate = [
+    [0, 2, 8, 0, 0, 9, 3, 0, 0],
+    [1, 3, 9, 0, 7, 0, 0, 0, 6],
+    [0, 5, 0, 1, 0, 2, 0, 7, 0],
+    [0, 8, 1, 0, 0, 0, 0, 0, 2],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [3, 0, 0, 0, 0, 0, 1, 9, 0],
+    [0, 9, 0, 8, 0, 3, 0, 1, 0],
+    [5, 0, 0, 0, 2, 0, 8, 3, 4],
+    [0, 0, 3, 6, 0, 0, 2, 5, 0],
+  ];
+
+  static const _hardPuzzleTemplate = [
+    [0, 0, 4, 0, 7, 6, 1, 0, 0],
+    [0, 0, 7, 0, 0, 0, 0, 0, 6],
+    [9, 1, 0, 0, 0, 3, 0, 8, 7],
+    [0, 0, 9, 0, 6, 0, 0, 0, 0],
+    [0, 2, 3, 0, 8, 0, 9, 5, 0],
+    [0, 0, 0, 0, 5, 0, 6, 0, 0],
+    [7, 6, 0, 9, 0, 0, 0, 3, 4],
+    [8, 0, 0, 0, 0, 0, 7, 0, 0],
+    [0, 0, 2, 7, 1, 0, 5, 0, 0],
+  ];
 
   List<List<int>> generateSolvedBoard() {
     final board = List.generate(9, (_) => List.generate(9, (_) => 0));
@@ -12,68 +40,132 @@ class SudokuGenerator {
   }
 
   List<List<int?>> generatePuzzle({String difficulty = 'Medium'}) {
-    final (minimumScore, maximumScore) = getDifficultyScoreRange(difficulty);
-
-    final solvedBoard = generateSolvedBoard();
-
-    final puzzle = solvedBoard
-        .map((row) => row.map<int?>((value) => value).toList())
-        .toList();
-
-    List<List<int?>>? bestPuzzle;
-    int bestScore = -1;
-
-    final positions = List.generate(81, (index) => index);
-    positions.shuffle(_random);
-
-    for (final position in positions) {
-      final row = position ~/ 9;
-      final column = position % 9;
-
-      final savedValue = puzzle[row][column]!;
-      puzzle[row][column] = null;
-
-      final boardToCheck = puzzle
-          .map((row) => row.map((value) => value ?? 0).toList())
+    final targetDifficulty = SudokuDifficulty.fromName(difficulty);
+    if (targetDifficulty == SudokuDifficulty.medium) {
+      return _generatePuzzleFromTemplate(
+        _mediumPuzzleTemplate,
+        difficulty: targetDifficulty,
+      );
+    }
+    if (targetDifficulty == SudokuDifficulty.hard) {
+      // The solver's scan order can change its rating under layout transforms.
+      return _generatePuzzleFromTemplate(
+        _hardPuzzleTemplate,
+        difficulty: targetDifficulty,
+        transformLayout: false,
+      );
+    }
+    for (var attempt = 0; attempt < 12; attempt++) {
+      final solvedBoard = generateSolvedBoard();
+      final puzzle = solvedBoard
+          .map((row) => row.map<int?>((value) => value).toList())
           .toList();
 
-      if (countSolutions(boardToCheck) != 1) {
-        puzzle[row][column] = savedValue;
-        continue;
+      List<List<int?>>? matchingPuzzle;
+
+      final removalPairs = <(int, int)>[];
+      for (int position = 0; position < 81; position++) {
+        final rotationalPosition = 80 - position;
+        if (position <= rotationalPosition) {
+          removalPairs.add((position, rotationalPosition));
+        }
       }
+      removalPairs.shuffle(_random);
 
-      final score = calculateDifficultyScore(puzzle);
+      for (final (firstPosition, secondPosition) in removalPairs) {
+        final firstRow = firstPosition ~/ 9;
+        final firstColumn = firstPosition % 9;
+        final secondRow = secondPosition ~/ 9;
+        final secondColumn = secondPosition % 9;
 
-      if (score >= minimumScore && score <= maximumScore) {
-        if (score > bestScore) {
-          bestScore = score;
+        final firstValue = puzzle[firstRow][firstColumn]!;
+        final secondValue = puzzle[secondRow][secondColumn]!;
+        puzzle[firstRow][firstColumn] = null;
+        puzzle[secondRow][secondColumn] = null;
 
-          bestPuzzle = puzzle.map((row) => [...row]).toList();
+        final boardToCheck = puzzle
+            .map((row) => row.map((value) => value ?? 0).toList())
+            .toList();
+
+        if (countSolutions(boardToCheck) != 1) {
+          puzzle[firstRow][firstColumn] = firstValue;
+          puzzle[secondRow][secondColumn] = secondValue;
+          continue;
+        }
+
+        final rating = _solver.solve(
+          puzzle,
+          maximumDifficulty: targetDifficulty,
+        );
+        final ratingDifficulty = rating.difficulty;
+
+        if (!rating.solved ||
+            ratingDifficulty == null ||
+            ratingDifficulty.index > targetDifficulty.index) {
+          puzzle[firstRow][firstColumn] = firstValue;
+          puzzle[secondRow][secondColumn] = secondValue;
+          continue;
+        }
+
+        if (ratingDifficulty == targetDifficulty) {
+          matchingPuzzle = puzzle.map((row) => [...row]).toList();
         }
       }
 
-      if (score > maximumScore) {
-        break;
+      if (matchingPuzzle != null) return matchingPuzzle;
+    }
+
+    throw StateError(
+      'Could not generate a uniquely solvable $difficulty puzzle using the '
+      'supported solving techniques after 12 attempts.',
+    );
+  }
+
+  List<List<int?>> _generatePuzzleFromTemplate(
+    List<List<int>> template, {
+    required SudokuDifficulty difficulty,
+    bool transformLayout = true,
+  }) {
+    for (var attempt = 0; attempt < 12; attempt++) {
+      final digitMap = List.generate(9, (index) => index + 1)..shuffle(_random);
+      var puzzle = template
+          .map(
+            (row) => row
+                .map((value) => value == 0 ? 0 : digitMap[value - 1])
+                .toList(),
+          )
+          .toList();
+
+      final rotations = transformLayout ? _random.nextInt(4) : 0;
+      for (var turn = 0; turn < rotations; turn++) {
+        puzzle = List.generate(
+          9,
+          (row) => List.generate(9, (column) => puzzle[8 - column][row]),
+        );
+      }
+      if (transformLayout && _random.nextBool()) {
+        puzzle = puzzle.map((row) => row.reversed.toList()).toList();
+      }
+
+      final nullablePuzzle = puzzle
+          .map(
+            (row) =>
+                row.map<int?>((value) => value == 0 ? null : value).toList(),
+          )
+          .toList();
+      final rating = _solver.solve(
+        nullablePuzzle,
+        maximumDifficulty: difficulty,
+      );
+      if (rating.solved && rating.difficulty == difficulty) {
+        return nullablePuzzle;
       }
     }
 
-    return bestPuzzle ?? puzzle;
-  }
-
-  (int, int) getDifficultyScoreRange(String difficulty) {
-    switch (difficulty) {
-      case 'Easy':
-        return (1, 39);
-
-      case 'Medium':
-        return (40, 99);
-
-      case 'Hard':
-        return (100, 200);
-
-      default:
-        return (40, 99);
-    }
+    throw StateError(
+      'Could not produce a solvable ${difficulty.name} puzzle from its '
+      'template after 12 attempts.',
+    );
   }
 
   bool _fillBoard(List<List<int>> board) {
@@ -189,193 +281,5 @@ class SudokuGenerator {
 
     solve();
     return count;
-  }
-
-  List<int> getCandidates(List<List<int>> board, int row, int column) {
-    if (board[row][column] != 0) {
-      return [];
-    }
-
-    final candidates = <int>[];
-
-    for (int number = 1; number <= 9; number++) {
-      if (_canPlaceNumber(board, row, column, number)) {
-        candidates.add(number);
-      }
-    }
-
-    return candidates;
-  }
-
-  int solveNakedSingles(List<List<int>> board) {
-    int steps = 0;
-
-    for (int row = 0; row < 9; row++) {
-      for (int column = 0; column < 9; column++) {
-        if (board[row][column] != 0) {
-          continue;
-        }
-
-        final candidates = getCandidates(board, row, column);
-
-        if (candidates.length == 1) {
-          board[row][column] = candidates.first;
-          steps++;
-        }
-      }
-    }
-
-    return steps;
-  }
-
-  int solveHiddenSingles(List<List<int>> board) {
-    int steps = 0;
-
-    for (int row = 0; row < 9; row++) {
-      for (int number = 1; number <= 9; number++) {
-        int? candidateColumn;
-        int count = 0;
-
-        for (int column = 0; column < 9; column++) {
-          if (board[row][column] != 0) {
-            continue;
-          }
-
-          if (getCandidates(board, row, column).contains(number)) {
-            candidateColumn = column;
-            count++;
-          }
-        }
-
-        if (count == 1) {
-          board[row][candidateColumn!] = number;
-          steps++;
-        }
-      }
-    }
-
-    for (int column = 0; column < 9; column++) {
-      for (int number = 1; number <= 9; number++) {
-        int? candidateRow;
-        int count = 0;
-
-        for (int row = 0; row < 9; row++) {
-          if (board[row][column] != 0) {
-            continue;
-          }
-
-          if (getCandidates(board, row, column).contains(number)) {
-            candidateRow = row;
-            count++;
-          }
-        }
-
-        if (count == 1) {
-          board[candidateRow!][column] = number;
-          steps++;
-        }
-      }
-    }
-
-    for (int boxRow = 0; boxRow < 9; boxRow += 3) {
-      for (int boxColumn = 0; boxColumn < 9; boxColumn += 3) {
-        for (int number = 1; number <= 9; number++) {
-          int? candidateRow;
-          int? candidateColumn;
-          int count = 0;
-
-          for (int row = boxRow; row < boxRow + 3; row++) {
-            for (int column = boxColumn; column < boxColumn + 3; column++) {
-              if (board[row][column] != 0) {
-                continue;
-              }
-
-              if (getCandidates(board, row, column).contains(number)) {
-                candidateRow = row;
-                candidateColumn = column;
-                count++;
-              }
-            }
-          }
-
-          if (count == 1) {
-            board[candidateRow!][candidateColumn!] = number;
-            steps++;
-          }
-        }
-      }
-    }
-
-    return steps;
-  }
-
-  int solveSingles(List<List<int>> board) {
-    int steps = 0;
-
-    while (true) {
-      final nakedSingles = solveNakedSingles(board);
-
-      if (nakedSingles > 0) {
-        steps += nakedSingles;
-        continue;
-      }
-
-      final hiddenSingles = solveHiddenSingles(board);
-
-      if (hiddenSingles > 0) {
-        steps += hiddenSingles;
-        continue;
-      }
-
-      break;
-    }
-
-    return steps;
-  }
-
-  int calculateDifficultyScore(List<List<int?>> puzzle) {
-    final board = puzzle
-        .map((row) => row.map((value) => value ?? 0).toList())
-        .toList();
-
-    int score = 0;
-
-    final nakedSingles = solveNakedSingles(board);
-    score += nakedSingles;
-
-    final hiddenSingles = solveHiddenSingles(board);
-    score += hiddenSingles * 2;
-
-    final remainingEmptyCells = board
-        .expand((row) => row)
-        .where((value) => value == 0)
-        .length;
-
-    if (remainingEmptyCells > 0) {
-      score += 100;
-    }
-
-    return score;
-  }
-
-  String difficultyFromScore(int score) {
-    if (score < 40) {
-      return 'Easy';
-    }
-
-    if (score < 100) {
-      return 'Medium';
-    }
-
-    return 'Hard';
-  }
-
-  void testSolver() {
-    final puzzle = generatePuzzle(difficulty: 'Easy');
-
-    final score = calculateDifficultyScore(puzzle);
-
-    print('Difficulty score: $score');
-    print('Difficulty: ${difficultyFromScore(score)}');
   }
 }

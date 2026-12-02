@@ -3,13 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'models/sudoku_grid.dart';
-import 'services/sudoku_generator.dart';
 import 'widgets/sudoku_board.dart';
 import 'widgets/number_pad.dart';
 
 void main() {
-  SudokuGenerator().testSolver();
-
   runApp(const SudokuApp());
 }
 
@@ -76,14 +73,11 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    gameTimer = Timer.periodic(
-        const Duration(seconds: 1),
-            (timer) {
-          setState(() {
-            elapsedSeconds++;
-          });
-        }
-    );
+    gameTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      setState(() {
+        elapsedSeconds++;
+      });
+    });
   }
 
   String formatTime() {
@@ -116,11 +110,21 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void startNewGame() {
+    late SudokuGrid newGrid;
+    try {
+      newGrid = SudokuGrid.fromGeneratedPuzzle(difficulty: difficulty);
+    } on StateError catch (error) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not generate puzzle: ${error.message}')),
+      );
+      return;
+    }
+
     gameTimer?.cancel();
     gameTimer = null;
 
     setState(() {
-      grid = SudokuGrid.fromGeneratedPuzzle(difficulty: difficulty);
+      grid = newGrid;
       selectedCell = null;
       moves = 0;
       mistakes = 0;
@@ -144,31 +148,21 @@ class _HomeScreenState extends State<HomeScreen> {
               });
             },
             itemBuilder: (context) => const [
-              PopupMenuItem(
-                value: 'Easy',
-                child: Text('Easy'),
-              ),
-              PopupMenuItem(
-                value: 'Medium',
-                child: Text('Medium'),
-              ),
-              PopupMenuItem(
-                value: 'Hard',
-                child: Text('Hard'),
-              ),
+              PopupMenuItem(value: 'Easy', child: Text('Easy')),
+              PopupMenuItem(value: 'Medium', child: Text('Medium')),
+              PopupMenuItem(value: 'Hard', child: Text('Hard')),
+              PopupMenuItem(value: 'Expert', child: Text('Expert')),
             ],
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Center(
-                child: Text(difficulty),
-              ),
+              child: Center(child: Text(difficulty)),
             ),
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'New Game',
             onPressed: startNewGame,
-          )
+          ),
         ],
       ),
       body: Column(
@@ -215,7 +209,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ],
-            )
+            ),
           ),
           Expanded(
             child: SudokuBoard(
